@@ -1,0 +1,9 @@
+*.pdf
+*.PDF
+*.zip
+*.xlsx
+/outputs/*
+!/outputs/catalog.xlsx
+.venv/
+__pycache__/
+.pytest_cache/

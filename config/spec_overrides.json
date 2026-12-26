@@ -1,0 +1,47 @@
+[
+  {
+    "audit_id": "A04",
+    "source_filename": "Seeed_Studio_reComputer_Industrial_J2012_datasheet.pdf",
+    "page_num": 1,
+    "reason": "The page 1 overview identifies PoE as optional. The three related table rows describe that option.",
+    "evidence": [
+      {
+        "source_filename": "Seeed_Studio_reComputer_Industrial_J2012_datasheet.pdf",
+        "page_num": 1,
+        "expected_text": "2x RJ45 (PoE opt)"
+      }
+    ],
+    "rows": [
+      {"attribute": "PoE", "expected_raw_value": "Yes", "set": {"option_status": "Optional"}},
+      {"attribute": "PoE Port Count", "expected_raw_value": "1", "set": {"option_status": "Optional"}},
+      {"attribute": "PoE Standard", "expected_raw_value": "802.3af", "set": {"option_status": "Optional"}}
+    ]
+  },
+  {
+    "audit_id": "A01",
+    "source_filename": "NVIDIA_IGX_Thor_Developer_Kit_Mini_datasheet.pdf",
+    "page_num": 1,
+    "reason": "The Mini overview identifies the assembled size and installed IGX T5000. The Mini form factor matches the standalone module specification on page 1.",
+    "evidence": [
+      {
+        "source_filename": "NVIDIA_IGX_Thor_Developer_Kit_Mini_datasheet.pdf",
+        "page_num": 1,
+        "expected_text": "built on the IGX T5000 module"
+      },
+      {
+        "source_filename": "NVIDIA_IGX_Thor_Developer_Kit_Mini_datasheet.pdf",
+        "page_num": 1,
+        "expected_text": "height includes feet, carrier board, module and thermal solution"
+      },
+      {
+        "source_filename": "NVIDIA_IGX_T5000_datasheet.pdf",
+        "page_num": 1,
+        "expected_text": "Form Factor 699-pin B2B (100x87mm)"
+      }
+    ],
+    "rows": [
+      {"attribute": "Form Factor", "expected_raw_value": "699-pin B2B (100x87mm)", "set": {"applies_to": "module"}},
+      {"attribute": "Dimensions", "expected_raw_value": "243.19 × 112.4 × 56.88 mm", "set": {"applies_to": "kit"}}
+    ]
+  }
+]
