@@ -1,8 +1,6 @@
 """Extract the supplied datasheet layout into a three-sheet Excel catalog."""
 
 import argparse
-import csv
-import json
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -17,21 +15,33 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 ROOT = Path(__file__).resolve().parent
 PDF_HEADER = ["Spec type", "Attribute", "Value"]
 PRODUCT_COLUMNS = (
-    "product_id", "product_name", "manufacturer", "product_type", "overview_text",
-    "source_filename", "page_count",
+    "product_id", "product_name", "manufacturer", "product_type", "page_1_overview",
+    "source_filename", "product_name_source_page", "manufacturer_source_page",
+    "manufacturer_source", "product_type_source_page", "product_type_source",
 )
 SPEC_COLUMNS = (
-    "spec_id", "product_id", "product_name", "spec_type", "attribute", "mode_or_qualifier",
-    "raw_value", "numeric_val", "min_val", "max_val", "unit", "source_filename", "page_num",
+    "spec_id", "product_id", "product_name", "spec_type", "attribute", "operating_mode",
+    "datasheet_value", "numeric_val", "min_val", "max_val", "unit", "source_filename", "page_num",
     "option_status", "applies_to",
 )
-RULE_COLUMNS = ("topic", "rule_description", "affected_products", "audit_ids")
 NUMBER = r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 UNIT = r"GB/s|TFLOPS|GFLOPS|TOPS|GbE|MHz|GHz|VDC|°C|GB|W|V|kg|g|mm|%"
 SIMPLE_VALUE = re.compile(
     rf"(?P<low>{NUMBER})(?:\s*[–—~\-]\s*(?P<high>{NUMBER}))?\s*(?P<unit>{UNIT})?"
 )
+ATTRIBUTE_UNIT = re.compile(rf"\((?P<unit>{UNIT})\)$")
 MODE = re.compile(r",\s*(Super mode)(?=\s*(?:\(|$))", re.IGNORECASE)
+OPTIONAL_POE = re.compile(
+    r"\(\s*(?:poe\s+opt(?:ional)?\.?|optional\s+poe)\s*\)"
+    r"|(?:^|[,;])\s*(?:optional\s+poe|poe\s+optional)\s*(?=[,;.]|$)",
+    re.IGNORECASE,
+)
+POE_FIELDS = {("I/O", "PoE"), ("I/O", "PoE Port Count"), ("Power", "PoE Standard")}
+DIMENSION = r"\d+(?:\.\d+)?"
+DIMENSIONS = re.compile(rf"({DIMENSION})\s*[x×]\s*({DIMENSION})\s*[x×]\s*({DIMENSION})\s*mm\b", re.I)
+MODULE_FORM = re.compile(rf"\d+-pin\s+(?:SO-DIMM|B2B)\s*\({DIMENSION}\s*[x×]\s*{DIMENSION}\s*mm\)", re.I)
+CARRIER_OR_MODULE = re.compile(r"\b(?:carrier(?: board)?|modules?)\b", re.I)
+ASSEMBLED_SIZE = re.compile(r"\(\s*height includes [^)]*\bcarrier board\b[^)]*\bmodule\b[^)]*\)", re.I)
 
 
 def clean(text):
@@ -39,11 +49,15 @@ def clean(text):
     return " ".join(text.split()) if text else ""
 
 
-def parse_value(raw):
+def parse_value(raw, attribute=""):
     match = SIMPLE_VALUE.fullmatch(raw)
     if not match:
         return None, None, None, None
     low, high, unit = match.groups()
+    if unit is None:
+        heading_unit = ATTRIBUTE_UNIT.search(attribute)
+        if heading_unit:
+            unit = heading_unit["unit"]
     low = parse_number(low)
     if high is None:
         return low, None, None, unit
@@ -56,11 +70,20 @@ def parse_number(text):
     return float(digits) if "." in digits else int(digits)
 
 
+def product_type_identity(rows):
+    table_row = unique_spec(rows, "Identity", "Device Type")
+    if table_row:
+        return table_row["datasheet_value"], table_row["page_num"], "Specifications: Device Type"
+    return None, None, None
+
+
 def read_datasheet(path):
     specs = []
-    page_text = {}
     product_id = path.stem.removesuffix("_datasheet")
     with pdfplumber.open(path) as pdf:
+        page_count = len(pdf.pages)
+        if not page_count:
+            raise ValueError(f"{path.name}: no PDF pages")
         for page in pdf.pages:
             number = page.page_number
             tables = page.find_tables()
@@ -73,8 +96,8 @@ def read_datasheet(path):
                 if len(lines) < 3 or lines[-1] != "Specifications":
                     raise ValueError(f"{path.name}, page 1: cannot identify product title and overview")
                 name, overview = lines[0], clean(" ".join(lines[1:-1]))
+                intro_page = number
 
-            page_text[number] = clean(page.extract_text())
             header, *rows = table.extract()
             if [clean(cell) for cell in header] != PDF_HEADER or not rows:
                 raise ValueError(f"{path.name}, page {number}: missing or unexpected specification columns")
@@ -84,45 +107,83 @@ def read_datasheet(path):
                     raise ValueError(f"{path.name}, page {number}, spec row {index}: incomplete table row")
                 spec_type, attribute, raw = values
                 mode = MODE.search(attribute)
-                value, minimum, maximum, unit = parse_value(raw)
+                value, minimum, maximum, unit = parse_value(raw, attribute)
                 specs.append(dict(zip(SPEC_COLUMNS, (
                     f"{product_id}:p{number}:r{index}", product_id, name, spec_type, attribute,
                     mode.group(1) if mode else None, raw, value, minimum, maximum, unit,
                     path.name, number, None, None,
                 ), strict=True)))
 
-    identity = {row["attribute"]: row["raw_value"] for row in specs if row["spec_type"] == "Identity"}
-    manufacturer = identity.get("Manufacturer") or ("NVIDIA" if path.name.startswith("NVIDIA_") else None)
-    product = (product_id, name, manufacturer, identity.get("Device Type"), overview, path.name, len(page_text))
-    return product, specs, page_text
+    maker = unique_spec(specs, "Identity", "Manufacturer")
+    if maker:
+        manufacturer, maker_page, maker_source = maker["datasheet_value"], maker["page_num"], "Specifications: Manufacturer"
+    elif path.name.startswith("NVIDIA_"):
+        manufacturer, maker_page, maker_source = "NVIDIA", None, "Filename prefix"
+    else:
+        manufacturer, maker_page, maker_source = None, None, None
+    product_type, type_page, type_source = product_type_identity(specs)
+    product = (product_id, name, manufacturer, product_type, overview, path.name,
+               intro_page, maker_page, maker_source, type_page, type_source)
+    return product, specs, page_count
 
 
-def apply_overrides(specs, sources, overrides):
-    annotated = set()
-    for override in overrides:
-        filename, page = override["source_filename"], override["page_num"]
-        finding = override["audit_id"]
-        for evidence in override["evidence"]:
-            source_page = sources.get(evidence["source_filename"], {}).get(evidence["page_num"], "")
-            if clean(evidence["expected_text"]) not in source_page:
-                raise ValueError(f"Override {finding}: expected evidence changed or missing in "
-                                 f"{evidence['source_filename']}, page {evidence['page_num']}")
-        for item in override["rows"]:
-            attribute = item["attribute"]
-            matches = [row for row in specs if (row["source_filename"], row["page_num"], row["attribute"])
-                       == (filename, page, attribute)]
-            if len(matches) != 1 or matches[0]["raw_value"] != item["expected_raw_value"]:
-                raise ValueError(f"Override {finding}: expected one matching row in {filename}, "
-                                 f"page {page}, {attribute} = {item['expected_raw_value']!r}")
-            row = matches[0]
-            if row["spec_id"] in annotated:
-                raise ValueError(f"Override {finding}: duplicate annotation for {row['spec_id']}")
-            annotations = item["set"]
-            if not annotations or annotations.keys() - {"option_status", "applies_to"}:
-                raise ValueError(f"Override {finding}: only option_status and applies_to may be annotated")
-            row.update(annotations)
-            annotated.add(row["spec_id"])
-    return len(annotated)
+def annotate_optional_poe(overview, specs):
+    """Apply an explicit product-level option to a single unambiguous PoE row group."""
+    if not OPTIONAL_POE.search(overview):
+        return 0
+    rows = [row for row in specs if (row["spec_type"], row["attribute"]) in POE_FIELDS]
+    if len({row["attribute"] for row in rows}) != len(rows):
+        return 0
+    if not any(row["attribute"] == "PoE" and row["datasheet_value"].casefold() == "yes" for row in rows):
+        return 0
+    for row in rows:
+        row["option_status"] = "Optional"
+    return len(rows)
+
+
+def unique_spec(rows, spec_type, attribute):
+    matches = [row for row in rows if (row["spec_type"], row["attribute"]) == (spec_type, attribute)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def module_form_key(rows, form):
+    platform = unique_spec(rows, "Compatibility", "Compute Platforms")
+    family = unique_spec(rows, "Compatibility", "Compute Module Families")
+    if platform and family and form and MODULE_FORM.fullmatch(form["datasheet_value"]):
+        return platform["datasheet_value"], family["datasheet_value"], form["datasheet_value"]
+    return None
+
+
+def annotate_component_scope(datasheets):
+    """Require module corroboration or an explicit assembled-size description."""
+    module_forms = set()
+    for product, rows, _ in datasheets:
+        if product[3] == "System-on-Module":
+            key = module_form_key(rows, unique_spec(rows, "Mechanical", "Form Factor"))
+            if key:
+                module_forms.add(key)
+
+    count = 0
+    for product, rows, _ in datasheets:
+        overview = product[4]
+        if product[3] != "Developer Kit":
+            continue
+        form = unique_spec(rows, "Mechanical", "Form Factor")
+        if CARRIER_OR_MODULE.search(overview) and module_form_key(rows, form) in module_forms:
+            form["applies_to"] = "module"
+            count += 1
+
+        dimensions_row = unique_spec(rows, "Mechanical", "Dimensions")
+        table_size = DIMENSIONS.fullmatch(dimensions_row["datasheet_value"]) if dimensions_row else None
+        if table_size is None:
+            continue
+        for overview_size in DIMENSIONS.finditer(overview):
+            if (tuple(map(float, table_size.groups())) == tuple(map(float, overview_size.groups()))
+                    and ASSEMBLED_SIZE.match(overview[overview_size.end():].lstrip())):
+                dimensions_row["applies_to"] = "kit"
+                count += 1
+                break
+    return count
 
 
 def add_table(workbook, name, columns, rows, widths, wrap=()):
@@ -148,35 +209,25 @@ def add_table(workbook, name, columns, rows, widths, wrap=()):
         sheet.column_dimensions[get_column_letter(index)].width = width
 
 
-def build(pdf_dir, output, config_dir=ROOT / "config"):
+def build(pdf_dir, output):
     pdfs = sorted(pdf_dir.glob("*.pdf"), key=lambda path: path.name.casefold())
     if not pdfs:
         raise ValueError(f"No PDFs found in {pdf_dir}. Pass the directory containing the PDF files.")
 
-    products, specs, sources = [], [], {}
-    for path in pdfs:
-        product, rows, page_text = read_datasheet(path)
-        products.append(product)
-        specs.extend(rows)
-        sources[path.name] = page_text
+    datasheets = [read_datasheet(path) for path in pdfs]
+    products = [product for product, _, _ in datasheets]
     if len({product[0] for product in products}) != len(products):
         raise ValueError("Duplicate product ID. Check the datasheet filenames.")
 
-    overrides = json.loads((config_dir / "spec_overrides.json").read_text(encoding="utf-8"))
-    annotated_count = apply_overrides(specs, sources, overrides)
-    with (config_dir / "comparison_rules.csv").open(encoding="utf-8", newline="") as stream:
-        reader = csv.DictReader(stream)
-        if tuple(reader.fieldnames or ()) != RULE_COLUMNS:
-            raise ValueError("Unexpected header in comparison_rules.csv")
-        rules = list(reader)
-
+    poe_count = sum(annotate_optional_poe(product[4], rows) for product, rows, _ in datasheets)
+    scope_count = annotate_component_scope(datasheets)
+    specs = [row for _, rows, _ in datasheets for row in rows]
     workbook = Workbook()
     workbook.remove(workbook.active)
-    add_table(workbook, "1_Products", PRODUCT_COLUMNS, products, (43, 38, 19, 23, 90, 58, 13), wrap=(5,))
+    add_table(workbook, "1_Products", PRODUCT_COLUMNS, products,
+              (43, 38, 19, 23, 90, 58, 27, 27, 35, 27, 34), wrap=(5,))
     add_table(workbook, "2_Specs", SPEC_COLUMNS, (tuple(row[key] for key in SPEC_COLUMNS) for row in specs),
               (49, 43, 38, 19, 42, 23, 52, 13, 12, 12, 12, 57, 12, 17, 16), wrap=(5, 7))
-    add_table(workbook, "3_Comparison_Rules", RULE_COLUMNS,
-              (tuple(rule[key] for key in RULE_COLUMNS) for rule in rules), (30, 96, 50, 19), wrap=(2, 3))
     output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=output.parent, suffix=".xlsx", delete=False) as temp:
         temporary_path = Path(temp.name)
@@ -185,7 +236,7 @@ def build(pdf_dir, output, config_dir=ROOT / "config"):
         temporary_path.replace(output)
     finally:
         temporary_path.unlink(missing_ok=True)
-    return len(products), sum(len(pages) for pages in sources.values()), len(specs), annotated_count
+    return len(products), sum(pages for _, _, pages in datasheets), len(specs), poe_count, scope_count
 
 
 def main():
@@ -194,10 +245,11 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "outputs" / "catalog.xlsx")
     args = parser.parse_args()
     try:
-        products, pages, specs, annotated = build(args.pdf_dir, args.output)
+        products, pages, specs, poe, scope = build(args.pdf_dir, args.output)
     except (ValueError, OSError) as error:
         parser.exit(1, f"Catalog build failed: {error}\n")
-    print(f"Wrote {args.output} ({products} products, {pages} pages, {specs} specs, {annotated} annotated rows)")
+    print(f"Wrote {args.output} ({products} products, {pages} pages, {specs} specs, "
+          f"{poe} optional-PoE labels, {scope} component-scope labels, all derived by code)")
 
 
 if __name__ == "__main__":
