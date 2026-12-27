@@ -8,8 +8,6 @@ From the repository root, install `requirements.txt`, sign in with `codex login`
 python demo/demo_agent.py --queries-file demo/demo_queries.md --output outputs/rapidflare-demo-run.md
 ```
 
-The two enclosure-fit regression questions are in `scope_queries.md`. Run them with the same command and use that file as `--queries-file`.
-
 For a live question:
 
 ```powershell
