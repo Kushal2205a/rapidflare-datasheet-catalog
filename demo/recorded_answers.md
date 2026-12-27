@@ -14,11 +14,11 @@ Catalog SHA-256: `6338dd46d549360f90dccaa305681dd68445313b33795e9a71ead4914a7237
 
 ## Recorded answers
 
-## 1. Spec lookup — Seeed reComputer Industrial J2012
+## 1. Spec lookup (Seeed reComputer Industrial J2012)
 
 The datasheet lists **JetPack 5.1.3**. Support for other versions is unspecified. (Seeed_Studio_reComputer_Industrial_J2012_datasheet.pdf, p. 2)
 
-## 2. Product comparison — Jetson AGX Orin 32GB vs. 64GB
+## 2. Product comparison (Jetson AGX Orin 32GB vs. 64GB)
 
 **The 64GB model has the higher published peak at a 60 W envelope ceiling**, delivering 275 TOPS versus 241 TOPS for the 32GB in Super mode.
 
@@ -33,7 +33,7 @@ The datasheet lists **JetPack 5.1.3**. Support for other versions is unspecified
 
 The 64GB model leads by **34 TOPS (14.1%)** on published figures. Equivalent benchmark conditions remain unconfirmed, and the power envelopes do not establish actual workload consumption.
 
-## 3. Requirements filter — Ethernet, PoE and DC input
+## 3. Requirements filter (Ethernet, PoE and DC input)
 
 **Two products meet all three published requirements.**
 
@@ -47,7 +47,7 @@ The 64GB model leads by **34 TOPS (14.1%)** on published figures. Equivalent ben
 
 **Buying consideration:** The NRU-120S datasheet lists EOL (Neousys_NRU_120S_datasheet.pdf, p. 2), while the EAC-2100 datasheet lists Active (Vecow_EAC_2100_datasheet.pdf, p. 1). For powered peripherals, confirm PoE sourcing capability and available power budgets on either product.
 
-## 4. Use-case recommendation — Railway vision computer
+## 4. Use-case recommendation (Railway vision computer)
 
 **Shortlist the Vecow EAC-2100.** It is the strongest documented candidate, conditional on thermal and outdoor deployment validation.
 
@@ -71,7 +71,7 @@ The 64GB model leads by **34 TOPS (14.1%)** on published figures. Equivalent ben
 
 (Vecow_EAC_2100_datasheet.pdf, p. 2)
 
-## 5. Catalog cannot answer — Aetina AIB-MN33-S1
+## 5. Catalog cannot answer (Aetina AIB-MN33-S1)
 
 **Factory-installed 5G modem, included antennas and modem model are all unknown.**
 
