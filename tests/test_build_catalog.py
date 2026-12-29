@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pdfplumber
 from openpyxl import load_workbook
 
-from build_catalog import annotate_component_scope, annotate_optional_poe, build, parse_value, product_type_identity
+from build_catalog import build, parse_value, product_type_identity
 
 
 class PipelineTests(unittest.TestCase):
@@ -31,29 +31,6 @@ class PipelineTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(parse_value(raw), expected)
 
-    def test_optional_poe_pattern_is_independent_of_filename(self):
-        for overview, presence, duplicate, expected in (
-            ("Two RJ45 ports (PoE opt)", "Yes", False, 3),
-            ("Two RJ45 ports (PoE optional)", "Yes", False, 3),
-            ("Industrial gateway, optional PoE, IP40", "Yes", False, 3),
-            ("Two PoE ports and optional Wi-Fi", "Yes", False, 0),
-            ("802.3at PoE+, with optional mounting hardware", "Yes", False, 0),
-            ("Two RJ45 ports (PoE opt)", "No", False, 0),
-            ("Two RJ45 ports (PoE opt)", "Yes", True, 0),
-        ):
-            with self.subTest(overview=overview, presence=presence, duplicate=duplicate):
-                rows = [
-                    {"spec_type": spec_type, "attribute": attr, "datasheet_value": value, "option_status": None}
-                    for spec_type, attr, value in (("I/O", "PoE", presence), ("I/O", "PoE Port Count", "1"),
-                                                   ("Power", "PoE Standard", "802.3af"), ("I/O", "Ethernet Ports", "2"))
-                ]
-                if duplicate:
-                    rows.append(dict(rows[0]))
-                self.assertEqual(annotate_optional_poe(overview, rows), expected)
-                self.assertIsNone(rows[3]["option_status"])
-                self.assertEqual(sum(row["option_status"] == "Optional" for row in rows), expected)
-                self.assertEqual(rows[0]["datasheet_value"], presence)
-
     def test_unit_can_come_from_a_trailing_parenthetical_heading(self):
         for raw, attribute, expected in (
             ("102", "Memory Bandwidth (GB/s)", (102, None, None, "GB/s")),
@@ -66,23 +43,6 @@ class PipelineTests(unittest.TestCase):
         ):
             with self.subTest(raw=raw, attribute=attribute):
                 self.assertEqual(parse_value(raw, attribute), expected)
-
-    def test_component_scope_requires_corroborating_evidence(self):
-        for family, overview, expected_form, expected_size in (
-            ("Family A", "Reference carrier for modules. 100 x 90 x 30 mm "
-             "(height includes feet, carrier board and module).", "module", "kit"),
-            ("Family B", "Reference carrier for modules. 100 x 90 x 29 mm "
-             "(height includes carrier board and module).", None, None),
-            ("Family A", "100 x 90 x 30 mm.", None, None),
-        ):
-            with self.subTest(family=family, overview=overview):
-                kit_rows = scope_rows(family)
-                annotate_component_scope([
-                    (("kit", "Test Kit", "Test", "Developer Kit", overview), kit_rows, 1),
-                    (("mod", "Test Module", "Test", "System-on-Module", ""), scope_rows("Family A"), 1),
-                ])
-                self.assertEqual(kit_rows[0]["applies_to"], expected_form)
-                self.assertEqual(kit_rows[1]["applies_to"], expected_size)
 
     def test_failed_extraction_preserves_existing_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -100,14 +60,17 @@ class PipelineTests(unittest.TestCase):
         pdf_dir = Path(os.environ["CATALOG_TEST_PDF_DIR"])
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "catalog.xlsx"
-            self.assertEqual(build(pdf_dir, output), (20, 25, 466, 3, 3))
+            self.assertEqual(build(pdf_dir, output), (20, 25, 466))
             workbook = load_workbook(output, read_only=True)
             try:
                 self.assertEqual(workbook.sheetnames, ["1_Products", "2_Specs"])
                 product_headers = next(workbook["1_Products"].values)
                 spec_headers = next(workbook["2_Specs"].values)
+                numeric_start = spec_headers.index("numeric_val")
+                self.assertEqual(spec_headers[numeric_start:numeric_start + 4],
+                                 ("numeric_val", "unit", "min_val", "max_val"))
                 self.assertTrue({"page_count", "overview_source_page", "overview_text"}.isdisjoint(product_headers))
-                self.assertTrue({"mode_or_qualifier", "raw_value", "value_type"}.isdisjoint(spec_headers))
+                self.assertTrue({"mode_or_qualifier", "raw_value", "value_type", "applies_to", "option_status", "operating_mode"}.isdisjoint(spec_headers))
                 products = list(records(workbook["1_Products"]))
                 specs = list(records(workbook["2_Specs"]))
                 self.assertTrue(all(product["page_1_overview"] for product in products))
@@ -115,7 +78,7 @@ class PipelineTests(unittest.TestCase):
                 sources = {row["product_id"]: row for row in products}
                 self.assertEqual(sum(product["product_type"] is not None for product in products), 15)
                 self.assertEqual(sum(product["product_type"] == "Developer Kit" for product in products), 2)
-                self.assertEqual(sum(row["operating_mode"] == "Super mode" for row in specs), 16)
+                self.assertEqual(sum(", Super mode" in row["attribute"] for row in specs), 16)
                 bandwidth = [row for row in specs if row["attribute"].startswith("Memory Bandwidth")]
                 self.assertEqual(len(bandwidth), 17)
                 self.assertTrue(all(row["unit"] == "GB/s" and row["numeric_val"] is not None for row in bandwidth))
@@ -130,9 +93,8 @@ class PipelineTests(unittest.TestCase):
                                           product["manufacturer_source"]),
                                          (maker["datasheet_value"], maker["page_num"], "Specifications: Manufacturer"))
                     else:
-                        self.assertTrue(product["source_filename"].startswith("NVIDIA_"))
                         self.assertEqual((product["manufacturer"], product["manufacturer_source_page"],
-                                          product["manufacturer_source"]), ("NVIDIA", None, "Filename prefix"))
+                                          product["manufacturer_source"]), (None, None, None))
                     device = identity.get((product_id, "Device Type"))
                     actual_type = (product["product_type"], product["product_type_source_page"],
                                    product["product_type_source"])
@@ -156,26 +118,25 @@ class PipelineTests(unittest.TestCase):
                     self.assertEqual(len(matches), 1)
                     return matches[0]
 
-                optional_rows = {
-                    (row["product_name"], row["page_num"], row["attribute"], row["datasheet_value"], row["option_status"])
-                    for row in specs if row["option_status"]
-                }
-                self.assertEqual(optional_rows, {
-                    ("reComputer Industrial J2012", 1, "PoE", "Yes", "Optional"),
-                    ("reComputer Industrial J2012", 1, "PoE Port Count", "1", "Optional"),
-                    ("reComputer Industrial J2012", 1, "PoE Standard", "802.3af", "Optional"),
-                })
-                for attribute, scope in (("Dimensions", "kit"), ("Form Factor", "module")):
-                    self.assertEqual(find("IGX Thor Developer Kit Mini", attribute)["applies_to"], scope)
-                nano_kit_form = find("Jetson Orin Nano Super Developer Kit", "Form Factor")
-                self.assertEqual((nano_kit_form["datasheet_value"], nano_kit_form["applies_to"], nano_kit_form["page_num"]),
-                                 ("260-pin SO-DIMM (69.6x45mm)", "module", 1))
+                seeed_poe = find("reComputer Industrial J2012", "PoE")
+                self.assertEqual((seeed_poe["datasheet_value"], seeed_poe["page_num"]), ("Yes", 1))
+                self.assertIn("(PoE opt)", sources[seeed_poe["product_id"]]["page_1_overview"])
+                thor_kit = "IGX Thor Developer Kit Mini"
+                thor_size = find(thor_kit, "Dimensions")
+                self.assertEqual((thor_size["datasheet_value"], thor_size["page_num"]),
+                                 ("243.19 × 112.4 × 56.88 mm", 1))
+                self.assertEqual(find(thor_kit, "Form Factor")["datasheet_value"], "699-pin B2B (100x87mm)")
+                nano_kit = "Jetson Orin Nano Super Developer Kit"
+                self.assertEqual(find(nano_kit, "Form Factor")["datasheet_value"], "260-pin SO-DIMM (69.6x45mm)")
+                self.assertFalse(any(row["product_name"] == nano_kit and row["attribute"] == "Dimensions"
+                                     for row in specs))
                 nano = "Jetson Orin Nano 8GB"
                 peak = find(nano, "Max AI Performance, Super mode (TOPS)")
                 power = find(nano, "Power Envelope, Super mode")
-                self.assertEqual((peak["operating_mode"], peak["numeric_val"]), ("Super mode", 67))
-                self.assertEqual((power["operating_mode"], power["min_val"], power["max_val"]), ("Super mode", 7, 25))
-                self.assertIsNone(find(nano, "Power Envelope")["operating_mode"])
+                self.assertEqual((peak["datasheet_value"], peak["numeric_val"], peak["unit"]), ("67 TOPS", 67, "TOPS"))
+                self.assertEqual((power["datasheet_value"], power["min_val"], power["max_val"], power["unit"]), ("7–25 W", 7, 25, "W"))
+                unlabeled_power = find(nano, "Power Envelope")
+                self.assertEqual((unlabeled_power["min_val"], unlabeled_power["max_val"], unlabeled_power["unit"]), (7, 15, "W"))
                 self.assertIsNone(find("EAC-2100", "Ethernet Ports")["unit"])
                 self.assertEqual(find("Blox - MX1010-1", "Compute Module Families")["page_num"], 2)
             finally:
@@ -185,15 +146,3 @@ class PipelineTests(unittest.TestCase):
 def records(sheet):
     columns, *rows = sheet.values
     return (dict(zip(columns, row, strict=True)) for row in rows)
-
-
-def scope_rows(family):
-    return [
-        {"spec_type": kind, "attribute": attr, "datasheet_value": value, "applies_to": None}
-        for kind, attr, value in (
-            ("Mechanical", "Form Factor", "699-pin B2B (100x87mm)"),
-            ("Mechanical", "Dimensions", "100 × 90 × 30 mm"),
-            ("Compatibility", "Compute Platforms", "Test platform"),
-            ("Compatibility", "Compute Module Families", family),
-        )
-    ]

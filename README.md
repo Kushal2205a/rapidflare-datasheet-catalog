@@ -30,13 +30,13 @@ One big sheet would need extra columns for features and modes that only some pro
 | Sheet | Contents |
 | --- | --- |
 | `1_Products` | One row per product, with its name, manufacturer, product type when stated, and an overview of the product from page 1. The sheet records the PDF filename and the page for details taken from the PDF. |
-| `2_Specs` | One row per specification in the PDF table. It keeps the original spec name and value, the PDF filename and page number, and numbers and units for filtering where available. It also records conditions such as Super mode or optional features when the PDF supports them. |
+| `2_Specs` | One row per specification in the PDF table. It keeps the original spec name and value, the PDF filename and page number, and numbers and units for filtering where available. The agent reads operating modes from the original spec names. |
 
 ### How to read the catalog
 
 These notes explain where values come from and why some cells are blank.
 
-**Manufacturer.** If the PDF lists a manufacturer in its specs table, the catalog records the manufacturer's name and the page where it appears. For NVIDIA files without that row, the script takes the name from the start of the filename. The source says "Filename prefix" and the page is blank.
+**Manufacturer.** The catalog records the manufacturer and page when the specs table names it. If that row is missing, the cells stay blank. The agent can check the product overview or identify a likely manufacturer from the PDF filename and tell the reader where that inference came from.
 
 **Numbers and units.** The catalog keeps each value as written in the PDF. It puts simple numbers and ranges into separate columns so you can filter them in Excel. For memory bandwidth, the unit comes from the spec name when the value only shows a number.
 
@@ -56,7 +56,7 @@ The workbook keeps a product's overall size in one cell and has no separate nume
 
 **Spec tables.** The script expects one table per page with the same three headings: Spec type, Attribute, and Value. Different headings, multiple tables on a page, or a table that continues without its headings can stop the build. If that happens, the script saves no new workbook and leaves any existing copy intact.
 
-**Notes outside the table.** A footnote can change what a spec means. If a new datasheet puts an option or test condition below the table, the script may save the value and miss the note. Different wording can also leave a label blank, such as whether dimensions describe a kit or its module.
+**Notes outside the table.** A footnote can change what a spec means. If a new datasheet puts an option or test condition below the table, the script may save the value and miss the note.
 
 **Scanned pages.** The script reads text from the PDF. A scan with no selectable text would need text recognition first.
 
@@ -66,6 +66,6 @@ An LLM could help when a new datasheet is arranged differently. It could find re
 
 ## What I changed after reviewing the catalog
 
-**Operating Mode.** I considered removing this column because only 16 of the 466 spec rows use it. I kept it because the mode can change the answer. The Jetson Orin Nano 8GB lists two power ranges. One is labeled Super mode, and the other has no mode label. When someone asks about Super mode, the column helps the agent find the right range.
+**Operating Mode.** I removed the separate column after checking that all 16 Super mode rows already state the mode in the spec name. For the Jetson Orin Nano 8GB, the agent finds the Super mode power range in the row labeled “Power Envelope, Super mode” and uses the 7–25 W value on that row.
 
 **Product Type.** I first used the PDF table and checked the overview when the table gave no type. During review, I realized the overview might describe a part the product supports. I removed that fallback and kept only the type from the table. If the table gives no type, I leave the field blank.

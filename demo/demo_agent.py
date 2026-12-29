@@ -29,9 +29,8 @@ def catalog_context(path):
         products = list(records(workbook["1_Products"]))
         specs_by_product = {product["product_id"]: [] for product in products}
         for row in records(workbook["2_Specs"]):
-            annotations = [f"{key}: {row[key]}" for key in ("operating_mode", "option_status", "applies_to", "unit")
-                           if row[key] is not None]
-            details = f" [{'; '.join(annotations)}]" if annotations else ""
+            unit = row["unit"]
+            details = f" [unit: {unit}]" if unit is not None else ""
             specs_by_product[row["product_id"]].append(
                 f"p. {row['page_num']} | {row['spec_type']} | {row['attribute']} = {row['datasheet_value']}{details}"
             )
