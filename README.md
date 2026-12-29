@@ -32,17 +32,6 @@ One big sheet would need extra columns for features and modes that only some pro
 | `1_Products` | One row per product, with its name, manufacturer, product type when stated, and an overview of the product from page 1. The sheet records the PDF filename and the page for details taken from the PDF. |
 | `2_Specs` | One row per specification in the PDF table. It keeps the original spec name and value, the PDF filename and page number, and numbers and units for filtering where available. The agent reads operating modes from the original spec names. |
 
-### How to read the catalog
-
-These notes explain where values come from and why some cells are blank.
-
-**Manufacturer.** The catalog records the manufacturer and page when the specs table names it. If that row is missing, the cells stay blank. The agent can check the product overview or identify a likely manufacturer from the PDF filename and tell the reader where that inference came from.
-
-**Numbers and units.** The catalog keeps each value as written in the PDF. It puts simple numbers and ranges into separate columns so you can filter them in Excel. For memory bandwidth, the unit comes from the spec name when the value only shows a number.
-
-**Product type.** The catalog uses the Device Type row when the PDF has one. If that row is missing, the catalog leaves the type blank and the agent can check the overview of the product for details.
-
-See the [demo instructions and recorded answers](demo/).
 
 ## Extraction limits
 
@@ -58,7 +47,6 @@ The workbook keeps a product's overall size in one cell and has no separate nume
 
 **Notes outside the table.** A footnote can change what a spec means. If a new datasheet puts an option or test condition below the table, the script may save the value and miss the note.
 
-**Scanned pages.** The script reads text from the PDF. A scan with no selectable text would need text recognition first.
 
 ### Where an LLM would have helped
 
@@ -66,6 +54,6 @@ An LLM could help when a new datasheet is arranged differently. It could find re
 
 ## What I changed after reviewing the catalog
 
-**Operating Mode.** I removed the separate column after checking that all 16 Super mode rows already state the mode in the spec name. For the Jetson Orin Nano 8GB, the agent finds the Super mode power range in the row labeled “Power Envelope, Super mode” and uses the 7–25 W value on that row.
+**Operating mode.** I first used a separate column to show which figures applied to Super mode. I removed it because every Super mode entry already says so in its spec name. For example, the Jetson Orin Nano 8GB lists 7–15 W with no mode label and 7–25 W under “Power Envelope, Super mode.”
 
-**Product Type.** I first used the PDF table and checked the overview when the table gave no type. During review, I realized the overview might describe a part the product supports. I removed that fallback and kept only the type from the table. If the table gives no type, I leave the field blank.
+**Product type.** I first used the specifications table to find the product type and checked the overview if the table didn’t list one. I now leave the field blank in that case. I wanted to avoid hard-coding phrases to look for, because an overview can describe a part inside the product. For example, the Vecow EAC-2100 overview names the Jetson Xavier NX module inside the computer, but the table doesn’t give a type for the computer itself.
